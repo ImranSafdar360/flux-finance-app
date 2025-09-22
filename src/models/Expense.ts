@@ -6,7 +6,7 @@ export interface IExpense extends Document {
   amount: number;
   currency: string;
   description: string;
-  category: string;
+  category: mongoose.Types.ObjectId;
   tags: string[];
   paymentMethod: 'cash' | 'card' | 'bank_transfer' | 'digital_wallet' | 'other';
   date: Date;

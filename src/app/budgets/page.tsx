@@ -374,13 +374,13 @@ export default function BudgetsPage() {
                           {formatCurrency(convertedById[budget._id]?.spent ?? (budget.spent || 0), displayCurrency)} / {formatCurrency(convertedById[budget._id]?.amount ?? budget.amount, displayCurrency)}
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          {(convertedById[budget._id]?.remaining ?? budget.remaining || 0) > 0 ? (
+                          {(((convertedById[budget._id]?.remaining) ?? (budget.remaining)) ?? 0) > 0 ? (
                             <span className="text-green-600">
-                              {formatCurrency(convertedById[budget._id]?.remaining ?? (budget.remaining || 0), displayCurrency)} remaining
+                              {formatCurrency(((convertedById[budget._id]?.remaining) ?? (budget.remaining)) ?? 0, displayCurrency)} remaining
                             </span>
                           ) : (
                             <span className="text-red-600">
-                              {formatCurrency(Math.abs(convertedById[budget._id]?.remaining ?? (budget.remaining || 0)), displayCurrency)} over budget
+                              {formatCurrency(Math.abs(((convertedById[budget._id]?.remaining) ?? (budget.remaining)) ?? 0), displayCurrency)} over budget
                             </span>
                           )}
                         </div>
