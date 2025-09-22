@@ -19,10 +19,18 @@ export async function GET(request: NextRequest) {
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
     const source = searchParams.get('source');
+    const period = searchParams.get('period'); // days back
 
     const query: Record<string, unknown> = { userId: session.user.id };
 
-    if (startDate || endDate) {
+    if (period) {
+      const days = parseInt(period);
+      if (!isNaN(days) && days > 0) {
+        const from = new Date();
+        from.setDate(from.getDate() - days);
+        query.date = { $gte: from };
+      }
+    } else if (startDate || endDate) {
       query.date = {};
       if (startDate) (query.date as Record<string, unknown>).$gte = new Date(startDate);
       if (endDate) (query.date as Record<string, unknown>).$lte = new Date(endDate);
@@ -59,6 +67,8 @@ export async function POST(request: NextRequest) {
       amount,
       currency,
       source,
+      description,
+      category,
       date,
       isRecurring,
       recurrencePattern,
@@ -66,9 +76,9 @@ export async function POST(request: NextRequest) {
     } = body;
 
     // Validate required fields
-    if (!amount || !source || !date) {
+    if (!amount || !source || !date || !description || !category) {
       return NextResponse.json(
-        { error: 'Amount, source, and date are required' },
+        { error: 'Amount, source, description, category, and date are required' },
         { status: 400 }
       );
     }
@@ -78,6 +88,8 @@ export async function POST(request: NextRequest) {
       amount: parseFloat(amount),
       currency: currency || 'USD',
       source,
+      description,
+      category,
       date: new Date(date),
       isRecurring: isRecurring || false,
       recurrencePattern: isRecurring ? recurrencePattern : undefined,

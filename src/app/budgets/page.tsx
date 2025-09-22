@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { useSession } from 'next-auth/react';
+import { formatDateInTimezone } from '@/lib/utils';
+import { convertCurrency, type CurrencyCode } from '@/lib/currency';
+import { useRegional } from '@/components/providers/RegionalProvider';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 interface Budget {
   _id: string;
@@ -39,17 +44,24 @@ interface Budget {
 }
 
 export default function BudgetsPage() {
+  const { data: session } = useSession();
+  const { currency: regionalCurrency, timezone } = useRegional();
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [displayCurrency, setDisplayCurrency] = useState<string>('USD');
+  useEffect(() => {
+    setDisplayCurrency(regionalCurrency || 'USD');
+  }, [regionalCurrency]);
+
   useEffect(() => {
     fetchBudgets();
-  }, []);
+  }, [displayCurrency]);
 
   const fetchBudgets = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/budgets');
+      const response = await fetch(`/api/budgets?displayCurrency=${displayCurrency}`);
       if (response.ok) {
         const data = await response.json();
         setBudgets(Array.isArray(data) ? data : []);
@@ -87,6 +99,8 @@ export default function BudgetsPage() {
     }
   };
 
+  
+
   const formatCurrency = (amount: number, currency: string) => {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
@@ -95,7 +109,7 @@ export default function BudgetsPage() {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
+    return formatDateInTimezone(dateString, timezone || session?.user?.timezone || 'UTC', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -126,13 +140,60 @@ export default function BudgetsPage() {
     }
   };
 
-  const totalBudgetAmount = budgets
-    .filter(budget => budget.isActive)
-    .reduce((sum, budget) => sum + budget.amount, 0);
+  const [totals, setTotals] = useState<{ totalBudgetAmount: number; totalSpent: number }>({ totalBudgetAmount: 0, totalSpent: 0 });
+  const [convertedById, setConvertedById] = useState<Record<string, { amount: number; spent: number; remaining: number }>>({});
+  const [allocationOpen, setAllocationOpen] = useState(false);
+  const [allocationLoading, setAllocationLoading] = useState(false);
+  const [allocationBudgetName, setAllocationBudgetName] = useState('');
+  const [allocationItems, setAllocationItems] = useState<Array<{ _id: string; description: string; date: string; categoryName: string; converted: number }>>([]);
 
-  const totalSpent = budgets
-    .filter(budget => budget.isActive)
-    .reduce((sum, budget) => sum + (budget.spent || 0), 0);
+  useEffect(() => {
+    const run = async () => {
+      const active = budgets.filter(b => b.isActive);
+      let tBudget = 0;
+      let tSpent = 0;
+      for (const b of active) {
+        try {
+          if ((b as any).display?.currency === displayCurrency) {
+            tBudget += (b as any).display.amount;
+            tSpent += (b as any).display.spent;
+          } else {
+            tBudget += await convertCurrency(b.amount, b.currency as CurrencyCode, displayCurrency as CurrencyCode);
+            tSpent += await convertCurrency(b.spent || 0, b.currency as CurrencyCode, displayCurrency as CurrencyCode);
+          }
+        } catch {
+          tBudget += b.amount;
+          tSpent += b.spent || 0;
+        }
+      }
+      setTotals({ totalBudgetAmount: tBudget, totalSpent: tSpent });
+    };
+    run();
+  }, [budgets, displayCurrency]);
+
+  useEffect(() => {
+    const run = async () => {
+      const map: Record<string, { amount: number; spent: number; remaining: number }> = {};
+      for (const b of budgets) {
+        try {
+          const amount = (b as any).display?.currency === displayCurrency
+            ? (b as any).display.amount
+            : await convertCurrency(b.amount, b.currency as CurrencyCode, displayCurrency as CurrencyCode);
+          const spent = (b as any).display?.currency === displayCurrency
+            ? (b as any).display.spent
+            : await convertCurrency(b.spent || 0, b.currency as CurrencyCode, displayCurrency as CurrencyCode);
+          const remaining = (b as any).display?.currency === displayCurrency
+            ? (b as any).display.remaining
+            : await convertCurrency(b.remaining || (b.amount - (b.spent || 0)), b.currency as CurrencyCode, displayCurrency as CurrencyCode);
+          map[b._id] = { amount, spent, remaining };
+        } catch {
+          map[b._id] = { amount: b.amount, spent: b.spent || 0, remaining: b.remaining || (b.amount - (b.spent || 0)) };
+        }
+      }
+      setConvertedById(map);
+    };
+    run();
+  }, [budgets, displayCurrency]);
 
   const activeBudgets = budgets.filter(budget => budget.isActive);
   const exceededBudgets = activeBudgets.filter(budget => (budget.percentageUsed || 0) >= 100);
@@ -149,6 +210,59 @@ export default function BudgetsPage() {
     );
   }
 
+  const openAllocation = async (budget: any) => {
+    try {
+      setAllocationLoading(true);
+      setAllocationBudgetName(budget.name);
+      setAllocationItems([]);
+      setAllocationOpen(true);
+
+      const startStr = new Date(budget.startDate).toISOString();
+      const endStr = new Date(budget.endDate).toISOString();
+      const url = `/api/expenses?limit=1000&startDate=${encodeURIComponent(startStr)}&endDate=${encodeURIComponent(endStr)}` + (budget.category?._id || budget.category ? `&category=${budget.category?._id || budget.category}` : '');
+      const res = await fetch(url);
+      const json = res.ok ? await res.json() : { expenses: [] };
+      const items: any[] = Array.isArray(json) ? json : (Array.isArray(json.expenses) ? json.expenses : []);
+
+      // For general budgets, exclude expenses covered by overlapping category budgets
+      let filtered = items as any[];
+      if (!budget.category) {
+        const start = new Date(budget.startDate);
+        const end = new Date(budget.endDate);
+        const overlappingCategoryBudgets = budgets.filter((b2: any) => b2.category && (new Date(b2.startDate) <= end && new Date(b2.endDate) >= start));
+        filtered = items.filter((exp) => {
+          const expDate = new Date(exp.date);
+          const expCat = typeof exp.category === 'object' ? String(exp.category?._id) : String(exp.category);
+          for (const cb of overlappingCategoryBudgets) {
+            if (String(cb.category) === expCat) {
+              const cbStart = new Date(cb.startDate);
+              const cbEnd = new Date(cb.endDate);
+              if (cbStart <= expDate && cbEnd >= expDate) return false;
+            }
+          }
+          return true;
+        });
+      }
+
+      const mapped: Array<{ _id: string; description: string; date: string; categoryName: string; converted: number }> = [];
+      for (const exp of filtered) {
+        const converted = await convertCurrency(exp.amount || 0, (exp.currency || budget.currency) as CurrencyCode, displayCurrency as CurrencyCode);
+        mapped.push({
+          _id: exp._id,
+          description: exp.description,
+          date: exp.date,
+          categoryName: typeof exp.category === 'object' ? (exp.category?.name || 'Other') : (exp.category || 'Other'),
+          converted,
+        });
+      }
+      setAllocationItems(mapped);
+    } catch (e) {
+      // ignore; dialog will show empty
+    } finally {
+      setAllocationLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -158,6 +272,7 @@ export default function BudgetsPage() {
           <p className="text-muted-foreground">
             Track your spending against your budgets
           </p>
+          <p className="text-xs text-muted-foreground mt-1">Displaying amounts in {displayCurrency}</p>
         </div>
         <Button asChild>
           <Link href="/budgets/new">
@@ -176,7 +291,7 @@ export default function BudgetsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {formatCurrency(totalBudgetAmount, 'USD')}
+              {formatCurrency(totals.totalBudgetAmount, displayCurrency)}
             </div>
             <p className="text-xs text-muted-foreground">
               {activeBudgets.length} active budgets
@@ -190,10 +305,10 @@ export default function BudgetsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {formatCurrency(totalSpent, 'USD')}
+              {formatCurrency(totals.totalSpent, displayCurrency)}
             </div>
             <p className="text-xs text-muted-foreground">
-              {totalBudgetAmount > 0 ? ((totalSpent / totalBudgetAmount) * 100).toFixed(1) : 0}% of budget
+              {totals.totalBudgetAmount > 0 ? ((totals.totalSpent / totals.totalBudgetAmount) * 100).toFixed(1) : 0}% of budget
             </p>
           </CardContent>
         </Card>
@@ -256,16 +371,16 @@ export default function BudgetsPage() {
                     <div className="flex items-center space-x-4">
                       <div className="text-right">
                         <div className="text-lg font-bold">
-                          {formatCurrency(budget.spent || 0, budget.currency)} / {formatCurrency(budget.amount, budget.currency)}
+                          {formatCurrency(convertedById[budget._id]?.spent ?? (budget.spent || 0), displayCurrency)} / {formatCurrency(convertedById[budget._id]?.amount ?? budget.amount, displayCurrency)}
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          {budget.remaining && budget.remaining > 0 ? (
+                          {(convertedById[budget._id]?.remaining ?? budget.remaining || 0) > 0 ? (
                             <span className="text-green-600">
-                              {formatCurrency(budget.remaining, budget.currency)} remaining
+                              {formatCurrency(convertedById[budget._id]?.remaining ?? (budget.remaining || 0), displayCurrency)} remaining
                             </span>
                           ) : (
                             <span className="text-red-600">
-                              {budget.remaining && formatCurrency(Math.abs(budget.remaining), budget.currency)} over budget
+                              {formatCurrency(Math.abs(convertedById[budget._id]?.remaining ?? (budget.remaining || 0)), displayCurrency)} over budget
                             </span>
                           )}
                         </div>
@@ -299,6 +414,9 @@ export default function BudgetsPage() {
                               Edit
                             </Link>
                           </Button>
+                          <Button variant="outline" size="sm" onClick={() => openAllocation(budget)}>
+                            Allocation
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -322,6 +440,34 @@ export default function BudgetsPage() {
           </Card>
         )}
       </div>
+      <Dialog open={allocationOpen} onOpenChange={setAllocationOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Budget Allocation • {allocationBudgetName}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {allocationLoading ? (
+              <div className="text-sm text-muted-foreground">Loading expenses…</div>
+            ) : allocationItems.length === 0 ? (
+              <div className="text-sm text-muted-foreground">No expenses allocated to this budget in the selected period.</div>
+            ) : (
+              <div className="space-y-2 max-h-[60vh] overflow-auto">
+                {allocationItems.map((it) => (
+                  <div key={it._id} className="flex items-center justify-between border rounded-md p-2">
+                    <div>
+                      <div className="text-sm font-medium">{it.description}</div>
+                      <div className="text-xs text-muted-foreground">{it.categoryName} • {new Date(it.date).toLocaleDateString()}</div>
+                    </div>
+                    <div className="text-sm font-semibold">
+                      {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(it.converted)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

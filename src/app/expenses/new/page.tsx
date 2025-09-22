@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useSession } from 'next-auth/react';
+import { useRegional } from '@/components/providers/RegionalProvider';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -26,13 +28,17 @@ interface Category {
   icon: string;
 }
 
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL', 'PKR'];
+
 export default function NewExpensePage() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const { currency: regionalCurrency } = useRegional();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [formData, setFormData] = useState({
     amount: '',
-    currency: 'USD',
+    currency: regionalCurrency || 'USD',
     description: '',
     category: '',
     tags: '',
@@ -49,9 +55,18 @@ export default function NewExpensePage() {
     },
   });
 
+  console.log(formData, 'formData');
+
   useEffect(() => {
     fetchCategories();
   }, []);
+
+  useEffect(() => {
+    // Always sync with current regional currency on mount, route change, or refresh
+    setFormData(prev => (
+      prev.currency === regionalCurrency ? prev : { ...prev, currency: regionalCurrency || 'USD' }
+    ));
+  }, [regionalCurrency]);
 
   const fetchCategories = async () => {
     try {
@@ -120,15 +135,9 @@ export default function NewExpensePage() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-center space-x-4">
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/expenses">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back
-          </Link>
-        </Button>
+      <div className="flex justify-between items-center space-x-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Add New Expense</h1>
           <p className="text-gray-600 dark:text-gray-400">
@@ -168,13 +177,12 @@ export default function NewExpensePage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="EUR">EUR</SelectItem>
-                    <SelectItem value="GBP">GBP</SelectItem>
-                    <SelectItem value="CAD">CAD</SelectItem>
-                    <SelectItem value="AUD">AUD</SelectItem>
+                    {CURRENCIES.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">Defaulted from your settings</p>
               </div>
             </div>
 

@@ -24,6 +24,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { useSession } from 'next-auth/react';
+import { formatDateInTimezone } from '@/lib/utils';
+import { convertCurrency, type CurrencyCode } from '@/lib/currency';
+import { useRegional } from '@/components/providers/RegionalProvider';
 
 interface Income {
   _id: string;
@@ -39,15 +43,23 @@ interface Income {
 }
 
 export default function IncomePage() {
+  const { data: session } = useSession();
+  const { currency: regionalCurrency, timezone } = useRegional();
   const [income, setIncome] = useState<Income[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSource, setSelectedSource] = useState('all');
   const [selectedCurrency, setSelectedCurrency] = useState('all');
+  const [displayCurrency, setDisplayCurrency] = useState<string>('USD');
+  const [convertedAmounts, setConvertedAmounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
     fetchIncome();
   }, []);
+
+  useEffect(() => {
+    setDisplayCurrency(regionalCurrency || 'USD');
+  }, [regionalCurrency]);
 
   useEffect(() => {
     fetchIncome();
@@ -107,7 +119,7 @@ export default function IncomePage() {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
+    return formatDateInTimezone(dateString, timezone || session?.user?.timezone || 'UTC', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -124,7 +136,39 @@ export default function IncomePage() {
     return [...new Set(currencies)];
   };
 
-  const totalIncome = income.reduce((sum, item) => sum + item.amount, 0);
+  const [totalIncomeConverted, setTotalIncomeConverted] = useState<number>(0);
+
+  useEffect(() => {
+    const run = async () => {
+      try {
+        const sums = await Promise.all(
+          income.map(async (item) => {
+            const converted = await convertCurrency(item.amount, item.currency as CurrencyCode, displayCurrency as CurrencyCode);
+            return converted;
+          })
+        );
+        setTotalIncomeConverted(sums.reduce((a, b) => a + b, 0));
+      } catch {
+        setTotalIncomeConverted(income.reduce((sum, item) => sum + item.amount, 0));
+      }
+    };
+    run();
+  }, [income, displayCurrency]);
+
+  useEffect(() => {
+    const run = async () => {
+      const map: Record<string, number> = {};
+      for (const item of income) {
+        try {
+          map[item._id] = await convertCurrency(item.amount, item.currency as CurrencyCode, displayCurrency as CurrencyCode);
+        } catch {
+          map[item._id] = item.amount;
+        }
+      }
+      setConvertedAmounts(map);
+    };
+    run();
+  }, [income, displayCurrency]);
 
   if (loading) {
     return (
@@ -143,6 +187,7 @@ export default function IncomePage() {
           <p className="text-muted-foreground">
             Track and manage your income sources
           </p>
+          <p className="text-xs text-muted-foreground mt-1">Displaying amounts in {displayCurrency}</p>
         </div>
         <Button asChild>
           <Link href="/income/new">
@@ -161,7 +206,7 @@ export default function IncomePage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-green-600">
-              {formatCurrency(totalIncome, 'USD')}
+              {formatCurrency(totalIncomeConverted, displayCurrency)}
             </div>
             <p className="text-xs text-muted-foreground">
               From {income.length} entries
@@ -283,11 +328,9 @@ export default function IncomePage() {
                   <div className="flex items-center space-x-4">
                     <div className="text-right">
                       <div className="text-lg font-bold text-green-600">
-                        {formatCurrency(item.amount, item.currency)}
+                        {formatCurrency(convertedAmounts[item._id] ?? item.amount, displayCurrency)}
                       </div>
-                      <div className="text-sm text-muted-foreground">
-                        {item.currency}
-                      </div>
+                      {/* <div className="text-sm text-muted-foreground">{formatCurrency(displayCurrency)}</div> */}
                     </div>
                     <div className="flex space-x-2">
                       <Button variant="outline" size="sm" asChild>

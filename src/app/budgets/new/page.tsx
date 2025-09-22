@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useSession } from 'next-auth/react';
+import { useRegional } from '@/components/providers/RegionalProvider';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -29,18 +31,20 @@ interface Category {
   icon: string;
 }
 
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL', 'PKR'];
 const PERIODS = ['weekly', 'monthly', 'yearly'];
 
 export default function NewBudgetPage() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const { currency: regionalCurrency } = useRegional();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [formData, setFormData] = useState({
     name: '',
     amount: '',
-    currency: 'USD',
-    category: '',
+    currency: regionalCurrency || 'USD',
+    category: 'none',
     period: 'monthly',
     startDate: new Date().toISOString().split('T')[0],
     endDate: '',
@@ -50,6 +54,13 @@ export default function NewBudgetPage() {
     fetchCategories();
     calculateEndDate();
   }, [formData.period, formData.startDate]);
+
+  useEffect(() => {
+    // Always sync with current regional currency on mount, route change, or refresh
+    setFormData(prev => (
+      prev.currency === regionalCurrency ? prev : { ...prev, currency: regionalCurrency || 'USD' }
+    ));
+  }, [regionalCurrency]);
 
   const fetchCategories = async () => {
     try {
@@ -102,7 +113,7 @@ export default function NewBudgetPage() {
       const payload = {
         ...formData,
         amount: parseFloat(formData.amount),
-        category: formData.category || undefined,
+        category: formData.category === 'none' ? undefined : formData.category,
       };
 
       const response = await fetch('/api/budgets', {
@@ -129,15 +140,9 @@ export default function NewBudgetPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-center space-x-4">
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/budgets">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Budgets
-          </Link>
-        </Button>
+      <div className="flex justify-between items-center space-x-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Create New Budget</h1>
           <p className="text-muted-foreground">
@@ -146,7 +151,6 @@ export default function NewBudgetPage() {
         </div>
       </div>
 
-      <div className="max-w-2xl">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center">
@@ -215,8 +219,8 @@ export default function NewBudgetPage() {
                   <SelectTrigger>
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="">No specific category</SelectItem>
+                <SelectContent>
+                  <SelectItem value="none">No specific category</SelectItem>
                     {categories.map((category) => (
                       <SelectItem key={category._id} value={category._id}>
                         {category.name}
@@ -292,7 +296,6 @@ export default function NewBudgetPage() {
             </form>
           </CardContent>
         </Card>
-      </div>
     </div>
   );
 }

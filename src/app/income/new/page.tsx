@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useSession } from 'next-auth/react';
+import { useRegional } from '@/components/providers/RegionalProvider';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,21 +24,32 @@ import {
 import Link from 'next/link';
 import { toast } from 'sonner';
 
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL', 'PKR'];
 const RECURRENCE_PATTERNS = ['daily', 'weekly', 'monthly', 'yearly'];
 
 export default function NewIncomePage() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const { currency: regionalCurrency } = useRegional();
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     amount: '',
-    currency: 'USD',
+    currency: regionalCurrency || 'USD',
     source: '',
+    description: '',
+    category: 'other',
     date: new Date().toISOString().split('T')[0],
     isRecurring: false,
     recurrencePattern: 'monthly',
     notes: '',
   });
+
+  useEffect(() => {
+    // Always sync with current regional currency on mount, route change, or refresh
+    setFormData(prev => (
+      prev.currency === regionalCurrency ? prev : { ...prev, currency: regionalCurrency || 'USD' }
+    ));
+  }, [regionalCurrency]);
 
   const handleInputChange = (field: string, value: string | boolean) => {
     setFormData(prev => ({
@@ -80,15 +93,9 @@ export default function NewIncomePage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-center space-x-4">
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/income">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Income
-          </Link>
-        </Button>
+      <div className="flex justify-between items-center space-x-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Add New Income</h1>
           <p className="text-muted-foreground">
@@ -97,7 +104,6 @@ export default function NewIncomePage() {
         </div>
       </div>
 
-      <div className="max-w-2xl">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center">
@@ -144,7 +150,7 @@ export default function NewIncomePage() {
                 </div>
               </div>
 
-              {/* Source */}
+              {/* Source and Description */}
               <div className="space-y-2">
                 <Label htmlFor="source">Income Source *</Label>
                 <Input
@@ -154,6 +160,37 @@ export default function NewIncomePage() {
                   onChange={(e) => handleInputChange('source', e.target.value)}
                   required
                 />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="description">Description *</Label>
+                <Input
+                  id="description"
+                  placeholder="Short description"
+                  value={formData.description}
+                  onChange={(e) => handleInputChange('description', e.target.value)}
+                  required
+                />
+              </div>
+
+              {/* Category */}
+              <div className="space-y-2">
+                <Label htmlFor="category">Category *</Label>
+                <Select
+                  value={formData.category}
+                  onValueChange={(value) => handleInputChange('category', value)}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="salary">Salary</SelectItem>
+                    <SelectItem value="freelance">Freelance</SelectItem>
+                    <SelectItem value="investment">Investment</SelectItem>
+                    <SelectItem value="business">Business</SelectItem>
+                    <SelectItem value="gift">Gift</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Date */}
@@ -238,7 +275,6 @@ export default function NewIncomePage() {
             </form>
           </CardContent>
         </Card>
-      </div>
     </div>
   );
 }

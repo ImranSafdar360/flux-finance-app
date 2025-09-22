@@ -5,9 +5,10 @@ import connectDB from '@/lib/mongodb';
 import Budget from '@/models/Budget';
 import Expense from '@/models/Expense';
 import ActivityLog from '@/models/ActivityLog';
+import { getExchangeRates } from '@/lib/currency';
 
 // GET /api/budgets - Get all budgets for the user
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
     if (!session?.user?.id) {
@@ -16,7 +17,25 @@ export async function GET() {
 
     await connectDB();
 
+    const { searchParams } = new URL(request.url);
+    const displayCurrency = searchParams.get('displayCurrency') || '';
+
     const budgets = await Budget.find({ userId: session.user.id }).sort({ createdAt: -1 });
+
+    // Fetch rates once for efficiency
+    const rates = await getExchangeRates();
+
+    const convertWithRates = (amount: number, from: string, to: string): number => {
+      try {
+        if (!from || !to || from === to) return amount;
+        const fromRate = (rates as any)[from] || 1;
+        const toRate = (rates as any)[to] || 1;
+        const usdAmount = amount / fromRate;
+        return usdAmount * toRate;
+      } catch {
+        return amount;
+      }
+    };
 
     // Calculate spent amounts for each budget
     const budgetsWithSpent = await Promise.all(
@@ -33,28 +52,75 @@ export async function GET() {
               $lte: new Date(budget.endDate),
             },
           });
-          spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+          spent = expenses.reduce((sum, expense) => sum + convertWithRates(expense.amount, expense.currency, budget.currency), 0);
         } else {
-          // Calculate total spent for general budget
+          // Calculate total spent for a general (no-category) budget.
+          // Exclude expenses that fall into any overlapping category-specific budget window;
+          // this prevents double-counting when a category budget also exists.
+          const start = new Date(budget.startDate);
+          const end = new Date(budget.endDate);
+
+          // Fetch all expenses in the general budget window
           const expenses = await Expense.find({
             userId: session.user.id,
-            date: {
-              $gte: new Date(budget.startDate),
-              $lte: new Date(budget.endDate),
-            },
+            date: { $gte: start, $lte: end },
+          }).populate('category', '_id');
+
+          // Pre-compute overlapping category budgets
+          const overlappingCategoryBudgets = budgets.filter((b2: any) => {
+            if (!b2.category) return false;
+            const s2 = new Date(b2.startDate);
+            const e2 = new Date(b2.endDate);
+            return s2 <= end && e2 >= start; // overlap with general budget window
           });
-          spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+
+          const includeExpense = (exp: any) => {
+            // If this expense's category has a budget overlapping the expense date, exclude from general
+            const expDate = new Date(exp.date);
+            for (const cb of overlappingCategoryBudgets) {
+              // match by id string
+              const catId = typeof exp.category === 'object' ? String(exp.category?._id) : String(exp.category);
+              if (String(cb.category) === catId) {
+                const cbStart = new Date(cb.startDate);
+                const cbEnd = new Date(cb.endDate);
+                if (cbStart <= expDate && cbEnd >= expDate) {
+                  return false; // covered by a category-specific budget
+                }
+              }
+            }
+            return true;
+          };
+
+          for (const exp of expenses) {
+            if (includeExpense(exp)) {
+              spent += convertWithRates(exp.amount, exp.currency, budget.currency);
+            }
+          }
         }
 
         const remaining = budget.amount - spent;
         const percentageUsed = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
 
-        return {
+        const result: any = {
           ...budget.toObject(),
           spent,
           remaining,
           percentageUsed,
         };
+
+        if (displayCurrency) {
+          const displayAmount = convertWithRates(budget.amount, budget.currency, displayCurrency);
+          const displaySpent = convertWithRates(spent, budget.currency, displayCurrency);
+          const displayRemaining = convertWithRates(remaining, budget.currency, displayCurrency);
+          result.display = {
+            currency: displayCurrency,
+            amount: displayAmount,
+            spent: displaySpent,
+            remaining: displayRemaining,
+          };
+        }
+
+        return result;
       })
     );
 

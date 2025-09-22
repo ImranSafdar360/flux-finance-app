@@ -3,6 +3,9 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import SessionProvider from "@/components/providers/SessionProvider";
 import ToasterProvider from "@/components/providers/ToasterProvider";
+import Navbar from "@/components/layout/Navbar";
+import SettingsBanner from "@/components/layout/SettingsBanner";
+import { RegionalProvider } from "@/components/providers/RegionalProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,8 +18,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Expense Tracker - Manage Your Finances",
-  description: "A modern expense tracking application with advanced features and analytics",
+  title: "FluxFinance - Manage Your Finances",
+  description: "FluxFinance is a modern expense and budgeting platform with global currency support and advanced analytics.",
 };
 
 export default function RootLayout({
@@ -26,12 +29,18 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
         <SessionProvider>
-          <ToasterProvider />
-          {children}
+          <RegionalProvider>
+            <ToasterProvider />
+            <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+              <SettingsBanner />
+              <Navbar />
+              <main className="w-full flex justify-center">
+                {children}
+              </main>
+            </div>
+          </RegionalProvider>
         </SessionProvider>
       </body>
     </html>

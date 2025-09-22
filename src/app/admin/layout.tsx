@@ -3,7 +3,6 @@
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import Navbar from '@/components/layout/Navbar';
 import { Card, CardContent } from '@/components/ui/card';
 import { Shield, AlertTriangle } from 'lucide-react';
 
@@ -48,15 +47,10 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <Navbar />
-      <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-        <div className="mb-6 flex items-center space-x-2">
-          <Shield className="h-6 w-6 text-indigo-600" />
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
-        </div>
-        {children}
-      </main>
+    <div className="mb-6 flex items-center space-x-2">
+      <Shield className="h-6 w-6 text-indigo-600" />
+      <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
+      {children}
     </div>
   );
 }

@@ -24,6 +24,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { useSession } from 'next-auth/react';
+import { formatDateInTimezone } from '@/lib/utils';
+import { convertCurrency, type CurrencyCode } from '@/lib/currency';
+import { useRegional } from '@/components/providers/RegionalProvider';
 
 interface Expense {
   _id: string;
@@ -31,11 +35,11 @@ interface Expense {
   currency: string;
   description: string;
   category: {
-    _id: string;
-    name: string;
-    color: string;
-    icon: string;
-  };
+    _id?: string;
+    name?: string;
+    color?: string;
+    icon?: string;
+  } | string;
   tags: string[];
   paymentMethod: string;
   date: string;
@@ -50,17 +54,24 @@ interface Category {
 }
 
 export default function ExpensesPage() {
+  const { data: session } = useSession();
+  const { currency: regionalCurrency, timezone } = useRegional();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('all');
+  const [displayCurrency, setDisplayCurrency] = useState<string>('USD');
 
   useEffect(() => {
     fetchExpenses();
     fetchCategories();
   }, []);
+
+  useEffect(() => {
+    setDisplayCurrency(regionalCurrency || 'USD');
+  }, [regionalCurrency]);
 
   const fetchExpenses = async () => {
     try {
@@ -72,7 +83,8 @@ export default function ExpensesPage() {
       const response = await fetch(`/api/expenses?${params}`);
       if (response.ok) {
         const data = await response.json();
-        setExpenses(Array.isArray(data) ? data : []);
+        const items = Array.isArray(data) ? data : (Array.isArray(data?.expenses) ? data.expenses : []);
+        setExpenses(items as Expense[]);
       }
     } catch (error) {
       toast.error('Failed to fetch expenses');
@@ -123,8 +135,25 @@ export default function ExpensesPage() {
     }).format(amount);
   };
 
+  const [convertedAmounts, setConvertedAmounts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const run = async () => {
+      const map: Record<string, number> = {};
+      for (const exp of expenses) {
+        try {
+          map[exp._id] = await convertCurrency(exp.amount, exp.currency as CurrencyCode, displayCurrency as CurrencyCode);
+        } catch {
+          map[exp._id] = exp.amount;
+        }
+      }
+      setConvertedAmounts(map);
+    };
+    run();
+  }, [expenses, displayCurrency]);
+
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString();
+    return formatDateInTimezone(dateString, timezone || session?.user?.timezone || 'UTC');
   };
 
   const getPaymentMethodIcon = (method: string) => {
@@ -154,6 +183,7 @@ export default function ExpensesPage() {
           <p className="text-gray-600 dark:text-gray-400">
             Manage and track your expenses
           </p>
+          <p className="text-xs text-muted-foreground mt-1">Displaying amounts in {displayCurrency}</p>
         </div>
         <Button asChild>
           <Link href="/expenses/new">
@@ -247,15 +277,15 @@ export default function ExpensesPage() {
                   <div className="flex items-center space-x-4">
                     <div 
                       className="w-12 h-12 rounded-full flex items-center justify-center text-white"
-                      style={{ backgroundColor: expense.category.color }}
+                      style={{ backgroundColor: typeof expense.category === 'object' ? (expense.category.color || '#6366F1') : '#6366F1' }}
                     >
-                      {expense.category.icon}
+                      {typeof expense.category === 'object' ? (expense.category.icon || '🏷️') : '🏷️'}
                     </div>
                     <div>
                       <h3 className="font-semibold">{expense.description}</h3>
                       <div className="flex items-center space-x-2 text-sm text-muted-foreground">
-                        <Badge variant="secondary" style={{ backgroundColor: expense.category.color + '20', color: expense.category.color }}>
-                          {expense.category.name}
+                        <Badge variant="secondary" style={{ backgroundColor: `${typeof expense.category === 'object' ? (expense.category.color || '#6366F120') : '#6366F120'}`, color: `${typeof expense.category === 'object' ? (expense.category.color || '#6366F1') : '#6366F1'}` }}>
+                          {typeof expense.category === 'object' ? (expense.category.name || 'Uncategorized') : expense.category}
                         </Badge>
                         <span className="flex items-center">
                           <Calendar className="mr-1 h-3 w-3" />
@@ -284,7 +314,7 @@ export default function ExpensesPage() {
                   <div className="flex items-center space-x-4">
                     <div className="text-right">
                       <p className="text-lg font-semibold text-red-600">
-                        -{formatCurrency(expense.amount, expense.currency)}
+                        {formatCurrency(convertedAmounts[expense._id] ?? expense.amount, displayCurrency)}
                       </p>
                     </div>
                     <div className="flex space-x-2">

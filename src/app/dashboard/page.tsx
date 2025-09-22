@@ -15,6 +15,16 @@ import {
   Target
 } from 'lucide-react';
 import Link from 'next/link';
+import { useMemo } from 'react';
+import { convertCurrency, type CurrencyCode } from '@/lib/currency';
+import { useRegional } from '@/components/providers/RegionalProvider';
+import { 
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface DashboardStats {
   totalIncome: number;
@@ -39,8 +49,11 @@ interface DashboardStats {
 
 export default function DashboardPage() {
   const { data: session, status } = useSession();
+  const { currency: regionalCurrency } = useRegional();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [displayCurrency, setDisplayCurrency] = useState<string>('USD');
+  const [timeRange, setTimeRange] = useState<string>('month'); // '7','30','90','month','ytd'
 
   useEffect(() => {
     if (status === 'loading') {
@@ -52,6 +65,16 @@ export default function DashboardPage() {
     }
   }, [session, status]);
 
+  useEffect(() => {
+    setDisplayCurrency(regionalCurrency || 'USD');
+  }, [regionalCurrency]);
+
+  useEffect(() => {
+    // Recalculate whenever display currency or range changes
+    if (session?.user?.id) fetchDashboardData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayCurrency, timeRange]);
+
   const fetchDashboardData = async () => {
     try {
       // Check if user is authenticated
@@ -60,12 +83,42 @@ export default function DashboardPage() {
         return;
       }
 
-      // Fetch expenses
-      const expensesResponse = await fetch('/api/expenses');
-      let expenses = [];
+      // Fetch categories (for resolving category IDs to names)
+      const categoriesResponse = await fetch('/api/categories');
+      let categoryIdToName: Record<string, string> = {};
+      if (categoriesResponse.ok) {
+        const cats = await categoriesResponse.json();
+        if (Array.isArray(cats)) {
+          for (const c of cats) {
+            if (c && c._id) categoryIdToName[c._id] = c.name || 'Other';
+          }
+        }
+      }
+
+      // Determine time range
+      const now = new Date();
+      let start: Date;
+      let end: Date = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      if (timeRange === '7' || timeRange === '30' || timeRange === '90') {
+        const days = parseInt(timeRange, 10);
+        start = new Date(end);
+        start.setDate(start.getDate() - (days - 1));
+      } else if (timeRange === 'ytd') {
+        start = new Date(now.getFullYear(), 0, 1);
+      } else {
+        // month (default)
+        start = new Date(now.getFullYear(), now.getMonth(), 1);
+        end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      }
+      const startStr = start.toISOString();
+      const endStr = end.toISOString();
+
+      // Fetch expenses for current month (large limit) so dashboard is monthly and complete
+      const expensesResponse = await fetch(`/api/expenses?limit=1000&startDate=${encodeURIComponent(startStr)}&endDate=${encodeURIComponent(endStr)}`);
+      let expenses = [] as any[];
       if (expensesResponse.ok) {
         const expensesData = await expensesResponse.json();
-        expenses = Array.isArray(expensesData) ? expensesData : [];
+        expenses = Array.isArray(expensesData) ? expensesData : (Array.isArray(expensesData?.expenses) ? expensesData.expenses : []);
         console.log('Expenses data:', expenses);
       } else {
         const errorText = await expensesResponse.text();
@@ -75,8 +128,8 @@ export default function DashboardPage() {
         }
       }
 
-      // Fetch income
-      const incomeResponse = await fetch('/api/income');
+      // Fetch income for current month
+      const incomeResponse = await fetch(`/api/income?startDate=${encodeURIComponent(startStr)}&endDate=${encodeURIComponent(endStr)}`);
       let income = [];
       if (incomeResponse.ok) {
         const incomeData = await incomeResponse.json();
@@ -90,9 +143,9 @@ export default function DashboardPage() {
         }
       }
 
-      // Fetch budgets
+      // Fetch budgets (no date filter – budgets already contain date ranges)
       const budgetsResponse = await fetch('/api/budgets');
-      let budgets = [];
+      let budgets = [] as any[];
       if (budgetsResponse.ok) {
         const budgetsData = await budgetsResponse.json();
         budgets = Array.isArray(budgetsData) ? budgetsData : [];
@@ -106,47 +159,97 @@ export default function DashboardPage() {
       }
 
       // Calculate totals
-      const totalExpenses = expenses.reduce((sum: number, expense: { amount: number }) => sum + (expense.amount || 0), 0);
-      const totalIncome = income.reduce((sum: number, inc: { amount: number }) => sum + (inc.amount || 0), 0);
+      // Convert totals to user's display currency
+      let totalExpenses = 0;
+      for (const e of expenses) {
+        const amt = e?.amount || 0;
+        const cur = (e?.currency || displayCurrency) as CurrencyCode;
+        totalExpenses += await convertCurrency(amt, cur, displayCurrency as CurrencyCode);
+      }
+      let totalIncome = 0;
+      for (const inc of income as any[]) {
+        const amt = inc?.amount || 0;
+        const cur = (inc?.currency || displayCurrency) as CurrencyCode;
+        totalIncome += await convertCurrency(amt, cur, displayCurrency as CurrencyCode);
+      }
       const balance = totalIncome - totalExpenses;
 
-      // Calculate monthly budget
-      const monthlyBudget = budgets
-        .filter((budget: { period: string; isActive: boolean }) => budget.period === 'monthly' && budget.isActive)
-        .reduce((sum: number, budget: { amount: number }) => sum + budget.amount, 0);
+      // Calculate total budget capacity overlapping the selected range
+      let monthlyBudget = 0;
+      for (const b of budgets as any[]) {
+        if (!b?.isActive) continue;
+        const bStart = new Date(b.startDate);
+        const bEnd = new Date(b.endDate);
+        // overlap: bStart <= end AND bEnd >= start
+        if (bStart <= end && bEnd >= start) {
+          const amt = b?.amount || 0;
+          const cur = (b?.currency || displayCurrency) as CurrencyCode;
+          monthlyBudget += await convertCurrency(amt, cur, displayCurrency as CurrencyCode);
+        }
+      }
 
       const budgetUsed = monthlyBudget > 0 ? (totalExpenses / monthlyBudget) * 100 : 0;
 
       // Recent transactions (combine expenses and income)
       const recentTransactions = [
-        ...expenses.slice(0, 5).map((expense: { _id: string; description: string; amount: number; category: string; date: string }) => ({
-          _id: expense._id,
-          description: expense.description,
-          amount: -expense.amount,
-          category: expense.category,
-          date: expense.date,
-          type: 'expense' as const,
-        })),
-        ...income.slice(0, 3).map((inc: { _id: string; source: string; amount: number; date: string }) => ({
-          _id: inc._id,
-          description: inc.source,
-          amount: inc.amount,
-          category: 'Income',
-          date: inc.date,
-          type: 'income' as const,
-        })),
-      ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 8);
+        ...(await Promise.all(
+          expenses.slice(0, 5).map(async (expense: any) => {
+            const converted = await convertCurrency(
+              expense.amount || 0,
+              (expense.currency || displayCurrency) as CurrencyCode,
+              displayCurrency as CurrencyCode
+            );
+            const categoryName = typeof expense.category === 'object'
+              ? (expense.category?.name || 'Other')
+              : (categoryIdToName[expense.category] || expense.category || 'Other');
+            return {
+              _id: expense._id,
+              description: expense.description,
+              amount: -converted,
+              category: categoryName,
+              date: expense.date,
+              type: 'expense' as const,
+            };
+          })
+        )),
+        ...(await Promise.all(
+          (income as any[]).slice(0, 3).map(async (inc: any) => {
+            const converted = await convertCurrency(
+              inc.amount || 0,
+              (inc.currency || displayCurrency) as CurrencyCode,
+              displayCurrency as CurrencyCode
+            );
+            return {
+              _id: inc._id,
+              description: inc.source,
+              amount: converted,
+              category: 'Income',
+              date: inc.date,
+              type: 'income' as const,
+            };
+          })
+        )),
+      ]
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, 8);
 
       // Category breakdown
       const categoryMap = new Map();
-      expenses.forEach((expense: { category: string; amount: number }) => {
-        const category = expense.category || 'Other';
-        if (categoryMap.has(category)) {
-          categoryMap.set(category, categoryMap.get(category) + expense.amount);
+      for (const expense of expenses as any[]) {
+        const categoryName = typeof expense.category === 'object'
+          ? (expense.category?.name || 'Other')
+          : (categoryIdToName[expense.category] || expense.category || 'Other');
+        const converted = await convertCurrency(
+          expense.amount || 0,
+          (expense.currency || displayCurrency) as CurrencyCode,
+          displayCurrency as CurrencyCode
+        );
+        if (categoryMap.has(categoryName)) {
+          categoryMap.set(categoryName, categoryMap.get(categoryName) + converted);
         } else {
-          categoryMap.set(category, expense.amount);
+          categoryMap.set(categoryName, converted);
         }
-      });
+      }
 
       const categoryBreakdown = Array.from(categoryMap.entries())
         .map(([category, amount]) => ({
@@ -212,8 +315,21 @@ export default function DashboardPage() {
           <p className="text-muted-foreground">
             Here&apos;s an overview of your financial activity.
           </p>
+          <p className="text-xs text-muted-foreground mt-1">Displaying amounts in {displayCurrency}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <Select value={timeRange} onValueChange={setTimeRange}>
+            <SelectTrigger className="w-[160px]">
+              <SelectValue placeholder="Select range" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="7">Last 7 days</SelectItem>
+              <SelectItem value="30">Last 30 days</SelectItem>
+              <SelectItem value="90">Last 90 days</SelectItem>
+              <SelectItem value="month">This month</SelectItem>
+              <SelectItem value="ytd">Year to date</SelectItem>
+            </SelectContent>
+          </Select>
           <Button asChild>
             <Link href="/expenses/new">
               <Plus className="mr-2 h-4 w-4" />
@@ -238,7 +354,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-green-600">
-              ${stats.totalIncome.toLocaleString()}
+              {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.totalIncome)}
             </div>
             <p className="text-xs text-muted-foreground">
               This month
@@ -252,7 +368,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-red-600">
-              ${stats.totalExpenses.toLocaleString()}
+              {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.totalExpenses)}
             </div>
             <p className="text-xs text-muted-foreground">
               This month
@@ -266,7 +382,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <div className={`text-2xl font-bold ${stats.balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-              ${stats.balance.toLocaleString()}
+              {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.balance)}
             </div>
             <p className="text-xs text-muted-foreground">
               {stats.balance >= 0 ? 'Positive balance' : 'Negative balance'}
@@ -283,7 +399,10 @@ export default function DashboardPage() {
               {stats.budgetUsed.toFixed(1)}%
             </div>
             <p className="text-xs text-muted-foreground">
-              ${stats.monthlyBudget.toLocaleString()} monthly budget
+              {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.monthlyBudget)} monthly budget
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Range: {timeRange === 'month' ? 'This month' : timeRange === 'ytd' ? 'Year to date' : `Last ${timeRange} days`}
             </p>
           </CardContent>
         </Card>
@@ -315,7 +434,8 @@ export default function DashboardPage() {
                     <div className={`text-sm font-bold ${
                       transaction.amount >= 0 ? 'text-green-600' : 'text-red-600'
                     }`}>
-                      {transaction.amount >= 0 ? '+' : ''}${Math.abs(transaction.amount).toLocaleString()}
+                      {transaction.amount >= 0 ? '+' : '-'}
+                      {new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(Math.abs(transaction.amount))}
                     </div>
                   </div>
                 ))
@@ -338,7 +458,7 @@ export default function DashboardPage() {
                   <div key={index} className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium">{category.category}</span>
-                      <span className="text-sm font-bold">${category.amount.toLocaleString()}</span>
+                      <span className="text-sm font-bold">{new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(category.amount)}</span>
                     </div>
                     <div className="w-full bg-gray-200 rounded-full h-2">
                       <div

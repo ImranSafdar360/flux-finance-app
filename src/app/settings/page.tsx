@@ -25,22 +25,11 @@ import {
   EyeOff
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { getAllTimezones } from '@/lib/utils';
+import { useRegional } from '@/components/providers/RegionalProvider';
 
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL'];
-const TIMEZONES = [
-  'UTC',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'Europe/London',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Asia/Tokyo',
-  'Asia/Shanghai',
-  'Asia/Kolkata',
-  'Australia/Sydney',
-];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'CNY', 'INR', 'BRL', 'PKR'];
+const TIMEZONES = getAllTimezones();
 
 interface UserSettings {
   name: string;
@@ -60,6 +49,7 @@ interface UserSettings {
 
 export default function SettingsPage() {
   const { data: session, update } = useSession();
+  const { setCurrency: setRegionalCurrency, setTimezone: setRegionalTimezone } = useRegional();
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [settings, setSettings] = useState<UserSettings>({
@@ -77,6 +67,8 @@ export default function SettingsPage() {
       },
     },
   });
+
+  // Removed auto-detection; settings are manual
 
   useEffect(() => {
     if (session?.user) {
@@ -103,6 +95,10 @@ export default function SettingsPage() {
       ...prev,
       [key]: value,
     }));
+    // Live preview: if user changes currency or timezone, reflect immediately in session UI
+    // Note: persistence still happens on Save
+    if (key === 'currency') setRegionalCurrency(value as string);
+    if (key === 'timezone') setRegionalTimezone(value as string);
   };
 
   const handleNestedSettingChange = (parent: string, key: string, value: string | boolean) => {
@@ -142,14 +138,8 @@ export default function SettingsPage() {
       });
 
       if (response.ok) {
-        // Update the session
-        await update({
-          ...session,
-          user: {
-            ...session?.user,
-            ...settings,
-          },
-        });
+        // Persist and then refresh session view
+        await update({ user: { ...session?.user, ...settings } } as any);
         
         toast.success('Settings saved successfully');
       } else {
@@ -267,6 +257,7 @@ export default function SettingsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              
             </div>
             <div className="space-y-2">
               <Label htmlFor="timezone">Timezone</Label>
@@ -285,6 +276,7 @@ export default function SettingsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              
             </div>
           </div>
         </CardContent>

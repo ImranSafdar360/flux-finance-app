@@ -62,8 +62,9 @@ export default function Navbar() {
         <div className="flex justify-between h-16">
           <div className="flex">
             <div className="flex-shrink-0 flex items-center">
-              <Link href="/dashboard" className="text-xl font-bold text-gray-900 dark:text-white">
-                ExpenseTracker
+              <Link href="/dashboard" className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <img src="/fluxfinance-logo.svg" alt="FluxFinance" className="h-6 w-6" />
+                FluxFinance
               </Link>
             </div>
             <div className="hidden sm:ml-6 sm:flex sm:space-x-8">

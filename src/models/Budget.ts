@@ -48,7 +48,8 @@ const BudgetSchema = new Schema<IBudget>(
       default: 'USD',
     },
     category: {
-      type: String,
+      type: Schema.Types.ObjectId,
+      ref: 'Category',
     },
     period: {
       type: String,

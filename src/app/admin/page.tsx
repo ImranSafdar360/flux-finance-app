@@ -12,6 +12,8 @@ import {
   Settings
 } from 'lucide-react';
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
+import { convertCurrency, type CurrencyCode } from '@/lib/currency';
 
 interface AdminStats {
   userStats: {
@@ -41,19 +43,54 @@ interface AdminStats {
 }
 
 export default function AdminDashboardPage() {
+  const { data: session } = useSession();
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [displayCurrency, setDisplayCurrency] = useState<string>('USD');
 
   useEffect(() => {
     fetchAnalytics();
   }, []);
+
+  useEffect(() => {
+    if (session?.user?.currency) setDisplayCurrency(session.user.currency);
+  }, [session?.user?.currency]);
 
   const fetchAnalytics = async () => {
     try {
       const response = await fetch('/api/admin/analytics');
       if (response.ok) {
         const data = await response.json();
-        setStats(data);
+        // Convert totals to display currency client-side (source data is aggregated sums without per-currency info, assume same as displayCurrency if missing)
+        const financial = data.financial;
+        const totalExpenses = await convertCurrency(financial.totalExpenses || 0, displayCurrency as CurrencyCode, displayCurrency as CurrencyCode);
+        const totalIncome = await convertCurrency(financial.totalIncome || 0, displayCurrency as CurrencyCode, displayCurrency as CurrencyCode);
+        const mostUsedCategories = await Promise.all(
+          (financial.categoryStats || []).map(async (c: any) => ({
+            ...c,
+            totalAmount: await convertCurrency(c.totalAmount || 0, displayCurrency as CurrencyCode, displayCurrency as CurrencyCode),
+          }))
+        );
+        const monthlyTrends = await Promise.all(
+          (financial.monthlyTrends || []).map(async (t: any) => ({
+            ...t,
+            expenses: await convertCurrency(t.expenses || 0, displayCurrency as CurrencyCode, displayCurrency as CurrencyCode),
+          }))
+        );
+        setStats({
+          userStats: data.users ? { totalUsers: data.users.total, activeUsers: data.users.active, usersByRole: [] } : (stats?.userStats || { totalUsers: 0, activeUsers: 0, usersByRole: [] }),
+          financialStats: {
+            totalExpenses,
+            totalIncome,
+            mostUsedCategories,
+          },
+          activityStats: {
+            totalTransactions: data.activity?.totalTransactions || 0,
+            recentActivity: data.activity?.recentActivity || [],
+            activityByType: data.activity?.activityByType || [],
+          },
+          monthlyTrends: monthlyTrends.map((t: any) => ({ _id: t._id, totalExpenses: t.expenses })),
+        });
       }
     } catch (error) {
       console.error('Error fetching analytics:', error);
@@ -113,7 +150,7 @@ export default function AdminDashboardPage() {
             <CreditCard className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${stats.financialStats?.totalExpenses?.toLocaleString() || 0}</div>
+            <div className="text-2xl font-bold">{new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.financialStats?.totalExpenses || 0)}</div>
             <p className="text-xs text-muted-foreground">
               Across all users
             </p>
@@ -125,7 +162,7 @@ export default function AdminDashboardPage() {
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${stats.financialStats?.totalIncome?.toLocaleString() || 0}</div>
+            <div className="text-2xl font-bold">{new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(stats.financialStats?.totalIncome || 0)}</div>
             <p className="text-xs text-muted-foreground">
               Across all users
             </p>
@@ -149,7 +186,7 @@ export default function AdminDashboardPage() {
                     <span className="text-sm font-medium">{category._id}</span>
                   </div>
                   <div className="text-right">
-                    <div className="text-sm font-bold">${category.totalAmount?.toLocaleString() || 0}</div>
+                    <div className="text-sm font-bold">{new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(category.totalAmount || 0)}</div>
                     <div className="text-xs text-muted-foreground">{category.count} transactions</div>
                   </div>
                 </div>
@@ -204,7 +241,7 @@ export default function AdminDashboardPage() {
                     year: 'numeric' 
                   })}
                 </div>
-                <div className="text-sm font-bold">${trend.totalExpenses?.toLocaleString() || 0}</div>
+                <div className="text-sm font-bold">{new Intl.NumberFormat('en-US', { style: 'currency', currency: displayCurrency }).format(trend.totalExpenses || 0)}</div>
               </div>
             )) || (
               <p className="text-muted-foreground text-center py-4">No trend data available</p>
