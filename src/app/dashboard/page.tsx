@@ -305,7 +305,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 mx-auto py-6 space-y-6">
       {/* Welcome Section */}
       <div className="flex items-center justify-between">
         <div>

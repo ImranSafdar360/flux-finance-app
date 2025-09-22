@@ -92,7 +92,7 @@ export default function EditBudgetPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+    <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 mx-auto py-6 space-y-6">
       <div className="flex justify-between items-center space-x-4">
         <div>
           <h1 className="text-3xl font-bold">Edit Budget</h1>

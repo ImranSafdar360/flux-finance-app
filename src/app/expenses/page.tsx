@@ -175,7 +175,7 @@ export default function ExpensesPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 mx-auto py-6 space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -284,7 +284,7 @@ export default function ExpensesPage() {
                     <div>
                       <h3 className="font-semibold">{expense.description}</h3>
                       <div className="flex items-center space-x-2 text-sm text-muted-foreground">
-                        <Badge variant="secondary" style={{ backgroundColor: `${typeof expense.category === 'object' ? (expense.category.color || '#6366F120') : '#6366F120'}`, color: `${typeof expense.category === 'object' ? (expense.category.color || '#6366F1') : '#6366F1'}` }}>
+                          <Badge variant="secondary" style={{ backgroundColor: `${typeof expense.category === 'object' ? (expense.category.color || '#6366F120') : '#6366F120'}`, color: '#ffffff' }}>
                           {typeof expense.category === 'object' ? (expense.category.name || 'Uncategorized') : expense.category}
                         </Badge>
                         <span className="flex items-center">

@@ -144,7 +144,7 @@ export default function EditExpensePage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 mx-auto py-6 space-y-6">
       <div className="flex items-center space-x-4">
         <div>
           <h1 className="text-3xl font-bold">Edit Expense</h1>

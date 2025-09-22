@@ -23,7 +23,7 @@ import { useRegional } from '@/components/providers/RegionalProvider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 interface Budget {
-  _id: string;
+  _id: string;  
   name: string;
   amount: number;
   currency: string;
@@ -264,7 +264,7 @@ export default function BudgetsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 mx-auto py-6 space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
